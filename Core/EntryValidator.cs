@@ -1,0 +1,131 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+
+namespace WarpWhitelist.Core;
+
+/// <summary>条目类型：域名 / 单个 IP / CIDR 网段。</summary>
+public enum EntryKind
+{
+    Host,
+    Ip,
+    IpRange,
+}
+
+/// <summary>校验结果：是否合法、类型、规范化后的值、错误信息。</summary>
+public readonly record struct EntryValidation(bool IsValid, EntryKind Kind, string Normalized, string? Error)
+{
+    /// <summary>构造一个失败结果。</summary>
+    public static EntryValidation Fail(string error) => new(false, EntryKind.Host, string.Empty, error);
+}
+
+/// <summary>白名单条目的校验与规范化：域名、IPv4/IPv6 地址、CIDR 网段。</summary>
+public static class EntryValidator
+{
+    /// <summary>域名最大长度（DNS 规范）。</summary>
+    public const int MaxHostLength = 253;
+
+    /// <summary>校验一条原始输入。合法时 Normalized 为可直接写入 settings.json 的形式。</summary>
+    public static EntryValidation Validate(string? raw)
+    {
+        var text = (raw ?? string.Empty).Trim();
+        if (text.Length == 0) return EntryValidation.Fail("请输入域名、IP 或 IP 网段");
+        if (text.Length > MaxHostLength) return EntryValidation.Fail("条目太长（最多 253 个字符）");
+        foreach (var ch in text)
+        {
+            if (char.IsWhiteSpace(ch)) return EntryValidation.Fail("条目不能包含空白字符");
+        }
+
+        if (text.Contains('/')) return ValidateCidr(text);
+        if (TryParseIp(text, out _)) return new EntryValidation(true, EntryKind.Ip, text, null);
+        if (text.Contains(':')) return EntryValidation.Fail("IPv6 地址格式不正确");
+        if (IsValidHostname(text)) return new EntryValidation(true, EntryKind.Host, text.ToLowerInvariant(), null);
+        return EntryValidation.Fail("不是合法的域名、IP 或 IP 网段");
+    }
+
+    /// <summary>类型在界面上的中文名。</summary>
+    public static string KindDisplayName(EntryKind kind) => kind switch
+    {
+        EntryKind.Host => "域名",
+        EntryKind.Ip => "IP",
+        EntryKind.IpRange => "IP 段",
+        _ => string.Empty,
+    };
+
+    /// <summary>校验 CIDR：地址部分必须是合法 IP，前缀在 IPv4 的 0~32 / IPv6 的 0~128 之间。</summary>
+    private static EntryValidation ValidateCidr(string text)
+    {
+        var parts = text.Split('/');
+        if (parts.Length != 2) return EntryValidation.Fail("网段格式应为 地址/前缀，例如 203.0.113.0/24");
+        if (!TryParseIp(parts[0], out var address)) return EntryValidation.Fail("网段中的 IP 地址格式不正确");
+        var maxPrefix = address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
+        if (!int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var prefix) || prefix < 0 || prefix > maxPrefix)
+        {
+            return EntryValidation.Fail($"前缀长度应在 0 到 {maxPrefix} 之间");
+        }
+        return new EntryValidation(true, EntryKind.IpRange, text, null);
+    }
+
+    /// <summary>
+    /// 严格解析 IP：IPv4 必须四段十进制（拒绝 "1.2.3" 这类历史简写与前导零），IPv6 交给 IPAddress。
+    /// </summary>
+    private static bool TryParseIp(string text, out IPAddress address)
+    {
+        address = IPAddress.None;
+        if (text.Contains(':'))
+        {
+            if (IPAddress.TryParse(text, out var v6) && v6 is not null)
+            {
+                address = v6;
+                return true;
+            }
+            return false;
+        }
+
+        var parts = text.Split('.');
+        if (parts.Length != 4) return false;
+        foreach (var part in parts)
+        {
+            if (part.Length is 0 or > 3) return false;
+            if (part.Length > 1 && part[0] == '0') return false; // 前导零有歧义，不接收
+            if (!byte.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out _)) return false;
+        }
+        if (IPAddress.TryParse(text, out var v4) && v4 is not null)
+        {
+            address = v4;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>校验域名：至少两级，每级 1~63 个字母/数字/连字符，不能以连字符开头或结尾。</summary>
+    private static bool IsValidHostname(string text)
+    {
+        if (!text.Contains('.')) return false; // 单标签主机名不能作为公网白名单目标
+        var labels = text.Split('.');
+        foreach (var label in labels)
+        {
+            if (label.Length is 0 or > 63) return false;
+            if (label[0] == '-' || label[^1] == '-') return false;
+            foreach (var ch in label)
+            {
+                if (!(char.IsAsciiLetterOrDigit(ch) || ch == '-')) return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>按值推断条目类型（用于磁盘 / 导入数据的展示；能通过校验就按校验结果，否则做兜底判断）。</summary>
+    public static EntryKind Classify(string value)
+    {
+        var v = Validate(value);
+        if (v.IsValid) return v.Kind;
+        if (value.Contains('/')) return EntryKind.IpRange;
+        if (value.Contains(':')) return EntryKind.Ip;
+        var first = value.Length > 0 ? value[0] : 'a';
+        return char.IsAsciiDigit(first) ? EntryKind.Ip : EntryKind.Host;
+    }
+}
+
+/// <summary>界面与导入导出共用的白名单条目。</summary>
+public sealed record WhitelistEntry(string Value, EntryKind Kind);

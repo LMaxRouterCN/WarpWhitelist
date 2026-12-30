@@ -1,0 +1,15 @@
+# 构建产物 / Build outputs
+bin/
+obj/
+dist/
+
+# IDE / 用户本地文件
+.vs/
+.idea/
+*.user
+*.suo
+*.userprefs
+
+# 系统文件 / OS files
+Thumbs.db
+Desktop.ini

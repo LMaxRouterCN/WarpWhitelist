@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- WinExe：无控制台窗口的图形程序 -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+
+    <!-- 程序集信息 -->
+    <RootNamespace>WarpWhitelist</RootNamespace>
+    <AssemblyName>WarpWhitelist</AssemblyName>
+    <Version>1.0.0</Version>
+    <Product>WARP 白名单管理器</Product>
+    <AssemblyTitle>WARP 白名单管理器</AssemblyTitle>
+    <Copyright>MPL-2.0</Copyright>
+
+    <!-- 管理员权限清单：改 settings.json 与启停 CloudflareWARP 服务都需要管理员 -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <!-- 高 DPI：PerMonitorV2；文字渲染用 GDI（TextRenderer），中文更清晰 -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+
+    <!-- 发布为 win-x64 单文件 exe（框架依赖模式，需本机已装 .NET 8 Desktop Runtime；单文件不支持再压缩） -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+  </PropertyGroup>
+
+</Project>
