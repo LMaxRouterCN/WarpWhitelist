@@ -73,4 +73,84 @@ internal static class UiStyle
         b.BackColor = enabled ? Accent : DisabledPrimary;
         b.ForeColor = enabled ? OnAccent : Muted;
     }
+
+    /// <summary>
+    /// 生成一个深色右键菜单（方角、黑灰底、白字、悬停灰底）：系统默认的浅色 ContextMenuStrip 跟黑金界面不搭。
+    /// 没有图标，所以设置 ShowImageMargin=false 去掉左侧留白。
+    /// </summary>
+    public static ContextMenuStrip CreateContextMenu()
+    {
+        return new ContextMenuStrip
+        {
+            Renderer = new DarkMenuRenderer(),
+            BackColor = SurfaceAlt,
+            ForeColor = Text,
+            ShowImageMargin = false,
+            Font = BaseFont(),
+        };
+    }
+}
+
+/// <summary>深色右键菜单的调色板：把 ToolStripProfessionalRenderer 用到的系统色全部换成黑金配色。</summary>
+internal sealed class DarkColorTable : ProfessionalColorTable
+{
+    public override Color MenuBorder => UiStyle.Border;
+    public override Color MenuItemBorder => UiStyle.Accent;
+    public override Color ToolStripDropDownBackground => UiStyle.SurfaceAlt;
+    public override Color ImageMarginGradientBegin => UiStyle.SurfaceAlt;
+    public override Color ImageMarginGradientMiddle => UiStyle.SurfaceAlt;
+    public override Color ImageMarginGradientEnd => UiStyle.SurfaceAlt;
+    public override Color MenuItemSelected => UiStyle.HoverGray;
+    public override Color MenuItemSelectedGradientBegin => UiStyle.HoverGray;
+    public override Color MenuItemSelectedGradientEnd => UiStyle.HoverGray;
+    public override Color MenuItemPressedGradientBegin => UiStyle.SurfaceAlt;
+    public override Color MenuItemPressedGradientEnd => UiStyle.SurfaceAlt;
+    public override Color SeparatorDark => UiStyle.Border;
+    public override Color SeparatorLight => UiStyle.Border;
+}
+
+/// <summary>
+/// 右键菜单渲染器：方角（不做系统圆角 / 渐变），深灰底，悬停项灰底，文字按可用 / 禁用换色。
+/// </summary>
+internal sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+{
+    public DarkMenuRenderer() : base(new DarkColorTable())
+    {
+        RoundedEdges = false; // 不要圆角
+    }
+
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {
+        using var bg = new SolidBrush(UiStyle.SurfaceAlt);
+        e.Graphics.FillRectangle(bg, e.AffectedBounds);
+    }
+
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+    {
+        // 方角 1px 灰边
+        using var pen = new Pen(UiStyle.Border);
+        var r = e.AffectedBounds;
+        e.Graphics.DrawRectangle(pen, r.X, r.Y, r.Width - 1, r.Height - 1);
+    }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        // 只有启用项且被选中 / 悬停时才画底色（禁用项保持菜单底色）
+        if (!e.Item.Enabled || !e.Item.Selected) return;
+        using var bg = new SolidBrush(UiStyle.HoverGray);
+        e.Graphics.FillRectangle(bg, new Rectangle(Point.Empty, e.Item.Size));
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.Enabled ? UiStyle.Text : UiStyle.Muted;
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+        using var pen = new Pen(UiStyle.Border);
+        var y = e.Item.Height / 2;
+        e.Graphics.DrawLine(pen, 6, y, e.Item.Width - 6, y);
+    }
 }

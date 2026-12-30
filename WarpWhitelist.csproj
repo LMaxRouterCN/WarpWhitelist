@@ -30,4 +30,11 @@
     <PublishSingleFile>true</PublishSingleFile>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- 内嵌 Public Suffix List（publicsuffix.org，MPL-2.0）：根域推导用，运行时从程序集资源读取 -->
+    <EmbeddedResource Include="Resources\public_suffix_list.dat" LogicalName="WarpWhitelist.Resources.public_suffix_list.dat" />
+    <!-- WMI 查询系统 DNS 缓存（root\StandardCimv2:MSFT_DNSClientCache），域名嗅探用 -->
+    <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+
 </Project>

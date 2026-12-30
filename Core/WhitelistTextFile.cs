@@ -18,7 +18,7 @@ public static class WhitelistTextFile
     public static void Export(string path, IEnumerable<string> hosts, IEnumerable<string> ips)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("# WARP 白名单（每行一条：域名 / IP / CIDR，# 开头为注释）");
+        sb.AppendLine("# WARP 白名单（每行一条：域名 / 通配域名 *.example.com / IP / CIDR，# 开头为注释）");
         sb.AppendLine("# 导出时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         foreach (var host in hosts) sb.AppendLine(host);
         foreach (var ip in ips) sb.AppendLine(ip);
