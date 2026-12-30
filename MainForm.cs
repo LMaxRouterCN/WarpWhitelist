@@ -214,7 +214,13 @@ public sealed class MainForm : Form
         _list.Resize += (_, _) => FitListColumns();
         // 列宽由 FitListColumns 统一托管（条目列吃满剩余宽度）：禁止手动拖列头分隔线，
         // 否则两列总宽小于控件宽度时，最后一列右侧会露出一块系统默认的白色空白区。
-        _list.ColumnWidthChanging += (_, e) => e.Cancel = true;
+        // 注意 WinForms 的取消语义：Cancel 之后会在 HDN_ENDTRACK 把 e.NewWidth 当作最终列宽写回去，
+        // 只设 Cancel 不改 NewWidth 等于把拖出来的宽度原样应用，所以必须把 NewWidth 钉回当前宽度才是真禁止。
+        _list.ColumnWidthChanging += (_, e) =>
+        {
+            e.NewWidth = _list.Columns[e.ColumnIndex].Width;
+            e.Cancel = true;
+        };
         // 黑金主题下系统自带的蓝底选中色不搭，整表自绘（列头 / 整行底色 / 单元格文字都在 DrawSubItem 里画，
         // 不挂 DrawItem，原因见 List_DrawSubItem 的注释）
         _list.OwnerDraw = true;
@@ -450,30 +456,53 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// 单元格自绘：整行底色 + 每个单元格文字都放在这里画。
-    /// 不挂 DrawItem 的原因：底层 Win32 ListView 有个已知 bug——鼠标在行上扫过时只为那一行触发 DrawItem、
-    /// 不触发 DrawSubItem；若 DrawItem 里刷了整行底色，第二列起由 DrawSubItem 画的文字（“域名 / 通配域名”）
-    /// 就会被底色盖掉，看起来是“鼠标扫过就消失，点一下重绘才回来”。
-    /// 采用微软文档给的绕法：只在 ColumnIndex == 0 时把整行背景铺满，其余子项各画自己格子。
+    /// 单元格自绘入口。
+    /// 真实触发规律（已用真鼠标实测）：完整重绘时一行依次触发 DrawItem → DrawSubItem(列0) → DrawSubItem(列1)…；
+    /// 但鼠标移到某一行时，WinForms 只为那一行触发 DrawItem + DrawSubItem(列0)，后面的列不会再触发。
+    /// 所以：不挂 DrawItem；第 0 列触发时把整行（底色 + 所有列的文字）一次性画完，
+    /// 其余列触发时照同一套逻辑重画自己那一格即可（完整重绘时会把同一像素再画一遍，结果一致）。
     /// </summary>
     private void List_DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
-        var selected = e.Item!.Selected;
-        using var bg = new SolidBrush(selected ? UiStyle.Accent : UiStyle.Surface);
         if (e.ColumnIndex == 0)
         {
-            // 第 0 列负责整行底色：从本格左缘一直铺到控件右缘（连最后一列右侧的空隙也盖住，避免露白）
-            var rowRect = new Rectangle(e.Bounds.Left, e.Bounds.Top,
-                Math.Max(e.Bounds.Width, _list.ClientSize.Width - e.Bounds.Left), e.Bounds.Height);
-            e.Graphics.FillRectangle(bg, rowRect);
+            // 第 0 列负责整行：悬停重绘只来这一下，必须连“类型”列的文字一起补齐
+            DrawListRow(e.Graphics, e.Item!, e.Bounds.Top, e.Bounds.Height);
+            return;
         }
-        else
+        DrawListCell(e.Graphics, e.Item!, e.ColumnIndex, e.Bounds, e.Item!.Selected);
+    }
+
+    /// <summary>画一整行：底色铺到控件右缘（盖住最后一列右侧的 1px 余量），再逐列画文字。</summary>
+    private void DrawListRow(Graphics g, ListViewItem item, int top, int height)
+    {
+        var selected = item.Selected;
+        using (var bg = new SolidBrush(selected ? UiStyle.Accent : UiStyle.Surface))
         {
-            e.Graphics.FillRectangle(bg, e.Bounds);
+            g.FillRectangle(bg, new Rectangle(0, top, _list.ClientSize.Width, height));
         }
-        var foreColor = selected ? UiStyle.OnAccent : e.ColumnIndex == 0 ? UiStyle.Text : UiStyle.Muted;
-        var textBounds = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Width - 10, e.Bounds.Height);
-        TextRenderer.DrawText(e.Graphics, e.SubItem!.Text, Font, textBounds, foreColor,
+        var x = 0;
+        for (var i = 0; i < _list.Columns.Count; i++)
+        {
+            var width = _list.Columns[i].Width;
+            // 最后一列延伸到客户区右缘，不留缝
+            if (i == _list.Columns.Count - 1) width = Math.Max(width, _list.ClientSize.Width - x);
+            DrawListCell(g, item, i, new Rectangle(x, top, width, height), selected);
+            x += width;
+        }
+    }
+
+    /// <summary>画单个单元格：底色 + 文字（选中行金底黑字；未选中时条目列白字、类型列灰字）。</summary>
+    private void DrawListCell(Graphics g, ListViewItem item, int columnIndex, Rectangle bounds, bool selected)
+    {
+        using (var bg = new SolidBrush(selected ? UiStyle.Accent : UiStyle.Surface))
+        {
+            g.FillRectangle(bg, bounds);
+        }
+        var text = columnIndex < item.SubItems.Count ? item.SubItems[columnIndex].Text : string.Empty;
+        var foreColor = selected ? UiStyle.OnAccent : columnIndex == 0 ? UiStyle.Text : UiStyle.Muted;
+        var textBounds = new Rectangle(bounds.Left + 8, bounds.Top, bounds.Width - 10, bounds.Height);
+        TextRenderer.DrawText(g, text, Font, textBounds, foreColor,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
     }
 
