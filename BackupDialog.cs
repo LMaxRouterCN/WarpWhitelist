@@ -27,7 +27,7 @@ public sealed class BackupDialog : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(600, 440);
-        BackColor = Color.White;
+        BackColor = UiStyle.Surface;
         Font = UiStyle.BaseFont();
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -43,8 +43,13 @@ public sealed class BackupDialog : Form
         _list.SetBounds(16, 42, 568, 326);
         _list.IntegralHeight = false;
         _list.BorderStyle = BorderStyle.FixedSingle;
+        _list.BackColor = UiStyle.Bg;
         _list.ForeColor = UiStyle.Text;
         _list.HorizontalScrollbar = true;
+        // 自绘列表项：默认黑底白字，选中项金底黑字（系统默认的蓝底选中色跟黑金主题不搭）
+        _list.DrawMode = DrawMode.OwnerDrawFixed;
+        _list.ItemHeight = _list.LogicalToDeviceUnits(22);
+        _list.DrawItem += BackupList_DrawItem;
         _list.DoubleClick += (_, _) => AcceptSelection();
 
         var openDir = UiStyle.CreateButton("打开文件夹", primary: false);
@@ -57,10 +62,10 @@ public sealed class BackupDialog : Form
 
         _restoreBtn = UiStyle.CreateButton("恢复选中", primary: true);
         _restoreBtn.SetBounds(cancel.Left - 8 - 104, 384, 104, 30);
-        _restoreBtn.Enabled = false;
+        UiStyle.SetPrimaryEnabled(_restoreBtn, false);
         _restoreBtn.Click += (_, _) => AcceptSelection();
         // 选中项变化时启用 / 禁用“恢复选中”（放在 _restoreBtn 赋值之后订阅，避免空引用警告）
-        _list.SelectedIndexChanged += (_, _) => _restoreBtn.Enabled = _list.SelectedIndex >= 0;
+        _list.SelectedIndexChanged += (_, _) => UiStyle.SetPrimaryEnabled(_restoreBtn, _list.SelectedIndex >= 0);
 
         Controls.AddRange(new Control[] { hint, _list, openDir, cancel, _restoreBtn });
         AcceptButton = _restoreBtn;
@@ -73,6 +78,22 @@ public sealed class BackupDialog : Form
     {
         base.OnHandleCreated(e);
         Native.DisableRoundedCorners(Handle);
+        Native.UseDarkTitleBar(Handle);
+    }
+
+    /// <summary>列表项自绘：默认黑底白字，选中项金底黑字（和主窗口的选中行一致）。</summary>
+    private void BackupList_DrawItem(object? sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0) return;
+        var selected = (e.State & DrawItemState.Selected) != 0;
+        using (var bg = new SolidBrush(selected ? UiStyle.Accent : UiStyle.Bg))
+        {
+            e.Graphics.FillRectangle(bg, e.Bounds);
+        }
+        var text = _list.Items[e.Index]?.ToString() ?? string.Empty;
+        var textBounds = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Width - 8, e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics, text, Font, textBounds, selected ? UiStyle.OnAccent : UiStyle.Text,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
     }
 
     /// <summary>扫描备份目录并填充列表。</summary>

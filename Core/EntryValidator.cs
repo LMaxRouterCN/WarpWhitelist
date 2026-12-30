@@ -30,17 +30,73 @@ public static class EntryValidator
     {
         var text = (raw ?? string.Empty).Trim();
         if (text.Length == 0) return EntryValidation.Fail("请输入域名、IP 或 IP 网段");
-        if (text.Length > MaxHostLength) return EntryValidation.Fail("条目太长（最多 253 个字符）");
         foreach (var ch in text)
         {
             if (char.IsWhiteSpace(ch)) return EntryValidation.Fail("条目不能包含空白字符");
         }
 
+        // 粘贴进来的链接（或省略协议头的 "域名/路径"）先取出其中的主机名，再走同一套校验
+        if (LooksLikeUrl(text))
+        {
+            if (!TryGetUrlHost(text, out var host)) return EntryValidation.Fail("链接格式不正确，无法识别其中的域名");
+            var fromUrl = ValidateTarget(host);
+            return fromUrl.IsValid ? fromUrl : EntryValidation.Fail($"链接中的主机名不合法：{host}");
+        }
+
+        if (text.Length > MaxHostLength) return EntryValidation.Fail("条目太长（最多 253 个字符）");
         if (text.Contains('/')) return ValidateCidr(text);
+        return ValidateTarget(text);
+    }
+
+    /// <summary>校验一个已经是“目标本体”的字符串：IP 或域名（不含 CIDR、不含链接）。</summary>
+    private static EntryValidation ValidateTarget(string text)
+    {
+        if (text.Length > MaxHostLength) return EntryValidation.Fail("条目太长（最多 253 个字符）");
         if (TryParseIp(text, out _)) return new EntryValidation(true, EntryKind.Ip, text, null);
         if (text.Contains(':')) return EntryValidation.Fail("IPv6 地址格式不正确");
         if (IsValidHostname(text)) return new EntryValidation(true, EntryKind.Host, text.ToLowerInvariant(), null);
         return EntryValidation.Fail("不是合法的域名、IP 或 IP 网段");
+    }
+
+    /// <summary>
+    /// 判断输入是否应按链接来处理（需要先取出主机名）。认三种写法：
+    /// 带 "://" 的绝对 URL、"//" 开头的协议相对链接、省略协议头的 "域名[:端口]/路径"。
+    /// 省略协议头时必须能解析出带字母的域名主机，避免把 10.0.0.0/8 这类 CIDR 误判成链接。
+    /// </summary>
+    private static bool LooksLikeUrl(string text)
+    {
+        if (text.Contains("://", StringComparison.Ordinal)) return true;
+        if (text.StartsWith("//", StringComparison.Ordinal)) return true;
+        if (!text.Contains('/')) return false;
+
+        // 省略协议头：借用 Uri 把 "域名[:端口]/路径" 拆出主机名；纯 IP / 纯数字开头的不算链接（按 CIDR 走）
+        if (!Uri.TryCreate("https://" + text, UriKind.Absolute, out var probe)) return false;
+        return probe.HostNameType == UriHostNameType.Dns && probe.Host.Any(char.IsAsciiLetter);
+    }
+
+    /// <summary>
+    /// 从链接里取出主机名：结果直接参与常规校验（域名小写、国际化域名转 punycode、IPv6 去掉方括号）。
+    /// 省略协议头时按 https 补全后再交给 Uri；链接不完整或没有主机名时返回 false。
+    /// </summary>
+    private static bool TryGetUrlHost(string text, out string host)
+    {
+        host = string.Empty;
+        var candidate = text;
+        if (text.StartsWith("//", StringComparison.Ordinal)) candidate = "https:" + text;          // 协议相对链接
+        else if (!text.Contains("://", StringComparison.Ordinal)) candidate = "https://" + text;  // 省略了协议头
+
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)) return false;
+
+        // IdnHost：域名转小写，中文等国际化域名转 punycode，IPv6 去掉方括号——正好是 settings.json 该写的形式
+        try
+        {
+            host = uri.IdnHost;
+        }
+        catch (ArgumentException)
+        {
+            return false; // 非法的国际化域名
+        }
+        return host.Length > 0;
     }
 
     /// <summary>类型在界面上的中文名。</summary>

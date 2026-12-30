@@ -47,8 +47,9 @@ public sealed class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Win11 默认给顶层窗口加圆角，这里明确关掉
+        // Win11 默认给顶层窗口加圆角，这里明确关掉；标题栏切成深色，跟黑金界面配套
         Native.DisableRoundedCorners(Handle);
+        Native.UseDarkTitleBar(Handle);
     }
 
     protected override async void OnShown(EventArgs e)
@@ -95,7 +96,8 @@ public sealed class MainForm : Form
         var header = new Panel { Dock = DockStyle.Top, Height = 70, BackColor = UiStyle.Surface };
         header.Paint += (_, e) =>
         {
-            using var pen = new Pen(UiStyle.Border);
+            // 底部一条金色细线做黑金点缀
+            using var pen = new Pen(UiStyle.Accent);
             e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
         };
 
@@ -121,12 +123,12 @@ public sealed class MainForm : Form
         // 右侧两个按钮跟随窗口宽度（用 Resize 事件定位，避免 Anchor 依赖初始宽度）
         header.Resize += (_, _) => LayoutHeaderButtons(header);
 
-        // ---- 黑名单模式提示条（只在非白名单模式时显示） ----
+        // ---- 黑名单模式提示条（只在非白名单模式时显示）：黄底黑字 ----
         _banner = new Panel { Dock = DockStyle.Top, Height = 62, BackColor = UiStyle.BannerBg, Visible = false };
         _bannerLabel = new Label
         {
             Dock = DockStyle.Fill,
-            ForeColor = UiStyle.Warning,
+            ForeColor = UiStyle.OnAccent,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
             Padding = new Padding(16, 0, 16, 0),
@@ -197,6 +199,11 @@ public sealed class MainForm : Form
         _list.Columns.Add("条目", 560);
         _list.Columns.Add("类型", 86);
         _list.Resize += (_, _) => FitListColumns();
+        // 黑金主题下系统自带的蓝底选中色不搭，整表自绘（列头 / 整行底色 / 单元格文字）
+        _list.OwnerDraw = true;
+        _list.DrawColumnHeader += List_DrawColumnHeader;
+        _list.DrawItem += List_DrawItem;
+        _list.DrawSubItem += List_DrawSubItem;
         _list.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Delete)
@@ -215,7 +222,9 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BorderStyle = BorderStyle.FixedSingle,
-            PlaceholderText = "输入域名（如 example.com）、IP 或 CIDR 网段（如 203.0.113.0/24）",
+            BackColor = UiStyle.SurfaceAlt,
+            ForeColor = UiStyle.Text,
+            PlaceholderText = "输入域名、IP、CIDR 网段，或粘贴链接（如 https://www.pixiv.net/）",
             Margin = new Padding(0, 4, 8, 2),
         };
         _input.KeyDown += (_, e) =>
@@ -334,9 +343,54 @@ public sealed class MainForm : Form
         if (_list.Columns.Count < 2) return;
         var typeWidth = _list.LogicalToDeviceUnits(86);
         _list.Columns[1].Width = typeWidth;
-        // 扣掉竖向滚动条与边框的宽度
-        var valueWidth = _list.ClientSize.Width - typeWidth - SystemInformation.VerticalScrollBarWidth - 4;
+        // 条目列必须把客户区塞满：自绘列头只画到最后一列为止，塞不满的话右侧会露出系统默认的白色空白区。
+        // 竖向滚动条出现时 ClientSize 已经扣掉了滚动条宽度，不需要再减。
+        var valueWidth = _list.ClientSize.Width - typeWidth;
         _list.Columns[0].Width = Math.Max(120, valueWidth);
+    }
+
+    // =====================================================================
+    // 列表自绘（黑金主题：灰黑列头、金底黑字选中行）
+    // =====================================================================
+
+    /// <summary>列头：灰黑底、灰字，列之间画竖分隔线、底部画描边。</summary>
+    private void List_DrawColumnHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        using (var bg = new SolidBrush(UiStyle.SurfaceAlt))
+        {
+            e.Graphics.FillRectangle(bg, e.Bounds);
+        }
+        using (var pen = new Pen(UiStyle.Border))
+        {
+            e.Graphics.DrawLine(pen, e.Bounds.Right - 1, e.Bounds.Top + 6, e.Bounds.Right - 1, e.Bounds.Bottom - 6);
+            e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+        }
+        var textBounds = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Width - 10, e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics, e.Header!.Text, Font, textBounds, UiStyle.Muted,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+    }
+
+    /// <summary>
+    /// Details 视图下 DrawItem 负责整行底色（包括列宽之外的空白区），单元格文字由 DrawSubItem 画。
+    /// </summary>
+    private void List_DrawItem(object? sender, DrawListViewItemEventArgs e)
+    {
+        using var bg = new SolidBrush(e.Item!.Selected ? UiStyle.Accent : UiStyle.Surface);
+        e.Graphics.FillRectangle(bg, e.Bounds);
+    }
+
+    /// <summary>单元格：选中行金底黑字；未选中时域名白字、类型列灰字。</summary>
+    private void List_DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        var selected = e.Item!.Selected;
+        using (var bg = new SolidBrush(selected ? UiStyle.Accent : UiStyle.Surface))
+        {
+            e.Graphics.FillRectangle(bg, e.Bounds);
+        }
+        var foreColor = selected ? UiStyle.OnAccent : e.ColumnIndex == 0 ? UiStyle.Text : UiStyle.Muted;
+        var textBounds = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Width - 10, e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics, e.SubItem!.Text, Font, textBounds, foreColor,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
     }
 
     // =====================================================================
@@ -438,10 +492,8 @@ public sealed class MainForm : Form
 
     private void UpdateApplyState()
     {
-        var enabled = !_busy && _dirty && _rows.Count > 0;
-        _applyBtn.Enabled = enabled;
-        // Flat 按钮禁用时背景色不会自动变灰，这里手动换色
-        _applyBtn.BackColor = enabled ? UiStyle.Accent : UiStyle.DisabledPrimary;
+        // Flat 主按钮禁用时要手动换色（暗金灰底 + 灰字），交给 UiStyle 统一处理
+        UiStyle.SetPrimaryEnabled(_applyBtn, !_busy && _dirty && _rows.Count > 0);
     }
 
     private void SetFooter(string text, Color color)

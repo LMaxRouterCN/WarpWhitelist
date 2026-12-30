@@ -4,7 +4,7 @@ using System.Windows.Forms;
 namespace WarpWhitelist;
 
 /// <summary>
-/// 自绘的消息 / 确认对话框：方角、白底，与主窗口同一套风格（不用系统 MessageBox）。
+/// 自绘的消息 / 确认对话框：方角、黑金风格的深色底（与主窗口同一套配色，不用系统 MessageBox）。
 /// Confirm 有两个按钮（继续 / 取消），Info 只有一个（确定）。
 /// </summary>
 public sealed class UiDialog : Form
@@ -17,7 +17,7 @@ public sealed class UiDialog : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
-        BackColor = Color.White;
+        BackColor = UiStyle.Surface;
         Font = UiStyle.BaseFont();
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -60,8 +60,9 @@ public sealed class UiDialog : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Win11 会给对话框自动加圆角，这里明确关掉
+        // Win11 会给对话框自动加圆角，这里明确关掉；标题栏切成深色
         Native.DisableRoundedCorners(Handle);
+        Native.UseDarkTitleBar(Handle);
     }
 
     /// <summary>确认框：点“继续”返回 true；取消 / 关闭 / Esc 返回 false。</summary>
