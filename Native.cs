@@ -15,8 +15,32 @@ internal static class Native
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
 
+    // ShowScrollBar 的滚动条标识：水平滚动条
+    private const int SB_HORZ = 0;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowScrollBar(IntPtr hwnd, int wBar, [MarshalAs(UnmanagedType.Bool)] bool bShow);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
+
+    /// <summary>
+    /// 隐藏控件的横向滚动条。
+    /// 用在列表列宽重新铺满之后：列宽是程序算好的、已经塞满客户区，但 ListView 内部的滚动条状态
+    /// 不会因为程序改列宽而重算，会残留一条没必要的浅灰横向滚动条（既没用又破坏黑金主题），这里显式收掉。
+    /// </summary>
+    public static void HideHorizontalScrollBar(IntPtr hwnd)
+    {
+        try
+        {
+            ShowScrollBar(hwnd, SB_HORZ, false);
+        }
+        catch
+        {
+            // 失败不影响功能
+        }
+    }
 
     /// <summary>告诉 DWM 不要给这个窗口加圆角。旧系统没有这个属性时静默忽略。</summary>
     public static void DisableRoundedCorners(IntPtr hwnd)

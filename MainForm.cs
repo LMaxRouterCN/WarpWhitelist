@@ -196,7 +196,7 @@ public sealed class MainForm : Form
         titleRow.Controls.Add(_countLabel, 1, 0);
 
         // 行 1：列表
-        _list = new ListView
+        _list = new BufferedListView
         {
             Dock = DockStyle.Fill,
             View = View.Details,
@@ -212,10 +212,13 @@ public sealed class MainForm : Form
         _list.Columns.Add("条目", 560);
         _list.Columns.Add("类型", 86);
         _list.Resize += (_, _) => FitListColumns();
-        // 黑金主题下系统自带的蓝底选中色不搭，整表自绘（列头 / 整行底色 / 单元格文字）
+        // 列宽由 FitListColumns 统一托管（条目列吃满剩余宽度）：禁止手动拖列头分隔线，
+        // 否则两列总宽小于控件宽度时，最后一列右侧会露出一块系统默认的白色空白区。
+        _list.ColumnWidthChanging += (_, e) => e.Cancel = true;
+        // 黑金主题下系统自带的蓝底选中色不搭，整表自绘（列头 / 整行底色 / 单元格文字都在 DrawSubItem 里画，
+        // 不挂 DrawItem，原因见 List_DrawSubItem 的注释）
         _list.OwnerDraw = true;
         _list.DrawColumnHeader += List_DrawColumnHeader;
-        _list.DrawItem += List_DrawItem;
         _list.DrawSubItem += List_DrawSubItem;
         _list.KeyDown += (_, e) =>
         {
@@ -411,9 +414,12 @@ public sealed class MainForm : Form
         var typeWidth = _list.LogicalToDeviceUnits(86);
         _list.Columns[1].Width = typeWidth;
         // 条目列必须把客户区塞满：自绘列头只画到最后一列为止，塞不满的话右侧会露出系统默认的白色空白区。
-        // 竖向滚动条出现时 ClientSize 已经扣掉了滚动条宽度，不需要再减。
-        var valueWidth = _list.ClientSize.Width - typeWidth;
+        // 竖向滚动条出现时 ClientSize 已经扣掉了滚动条宽度，不需要再减；
+        // 但要再留 1px 余量：两列总宽刚好等于客户区宽度时 ListView 仍判定内容超宽，底部会多出一条系统浅灰的横向滚动条。
+        var valueWidth = _list.ClientSize.Width - typeWidth - 1;
         _list.Columns[0].Width = Math.Max(120, valueWidth);
+        // 列宽是程序改的，ListView 不会自动重算滚动条状态：显式收掉可能残留的横向滚动条（内容确实已经装得下）
+        if (_list.IsHandleCreated) Native.HideHorizontalScrollBar(_list.Handle);
     }
 
     // =====================================================================
@@ -423,14 +429,20 @@ public sealed class MainForm : Form
     /// <summary>列头：灰黑底、灰字，列之间画竖分隔线、底部画描边。</summary>
     private void List_DrawColumnHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
     {
+        // 最后一列右侧留了 1px 余量（避免弹出横向滚动条），自绘底色要顺手把这 1px 也盖住，不然列头右缘会露系统底色
+        var fillBounds = e.Bounds;
+        if (e.ColumnIndex == _list.Columns.Count - 1)
+        {
+            fillBounds.Width = Math.Max(e.Bounds.Width, _list.ClientSize.Width - e.Bounds.Left);
+        }
         using (var bg = new SolidBrush(UiStyle.SurfaceAlt))
         {
-            e.Graphics.FillRectangle(bg, e.Bounds);
+            e.Graphics.FillRectangle(bg, fillBounds);
         }
         using (var pen = new Pen(UiStyle.Border))
         {
             e.Graphics.DrawLine(pen, e.Bounds.Right - 1, e.Bounds.Top + 6, e.Bounds.Right - 1, e.Bounds.Bottom - 6);
-            e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            e.Graphics.DrawLine(pen, fillBounds.Left, fillBounds.Bottom - 1, fillBounds.Right, fillBounds.Bottom - 1);
         }
         var textBounds = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Width - 10, e.Bounds.Height);
         TextRenderer.DrawText(e.Graphics, e.Header!.Text, Font, textBounds, UiStyle.Muted,
@@ -438,19 +450,24 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// Details 视图下 DrawItem 负责整行底色（包括列宽之外的空白区），单元格文字由 DrawSubItem 画。
+    /// 单元格自绘：整行底色 + 每个单元格文字都放在这里画。
+    /// 不挂 DrawItem 的原因：底层 Win32 ListView 有个已知 bug——鼠标在行上扫过时只为那一行触发 DrawItem、
+    /// 不触发 DrawSubItem；若 DrawItem 里刷了整行底色，第二列起由 DrawSubItem 画的文字（“域名 / 通配域名”）
+    /// 就会被底色盖掉，看起来是“鼠标扫过就消失，点一下重绘才回来”。
+    /// 采用微软文档给的绕法：只在 ColumnIndex == 0 时把整行背景铺满，其余子项各画自己格子。
     /// </summary>
-    private void List_DrawItem(object? sender, DrawListViewItemEventArgs e)
-    {
-        using var bg = new SolidBrush(e.Item!.Selected ? UiStyle.Accent : UiStyle.Surface);
-        e.Graphics.FillRectangle(bg, e.Bounds);
-    }
-
-    /// <summary>单元格：选中行金底黑字；未选中时域名白字、类型列灰字。</summary>
     private void List_DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
         var selected = e.Item!.Selected;
-        using (var bg = new SolidBrush(selected ? UiStyle.Accent : UiStyle.Surface))
+        using var bg = new SolidBrush(selected ? UiStyle.Accent : UiStyle.Surface);
+        if (e.ColumnIndex == 0)
+        {
+            // 第 0 列负责整行底色：从本格左缘一直铺到控件右缘（连最后一列右侧的空隙也盖住，避免露白）
+            var rowRect = new Rectangle(e.Bounds.Left, e.Bounds.Top,
+                Math.Max(e.Bounds.Width, _list.ClientSize.Width - e.Bounds.Left), e.Bounds.Height);
+            e.Graphics.FillRectangle(bg, rowRect);
+        }
+        else
         {
             e.Graphics.FillRectangle(bg, e.Bounds);
         }
@@ -1054,6 +1071,15 @@ public sealed class MainForm : Form
             LoadFromDisk(showErrorDialog: false);
             SetFooter("应用失败：" + ex.Message, UiStyle.Danger);
             UiDialog.Info(this, "应用失败", ex.Message + "\n\n已尝试回滚到应用前的配置。");
+        }
+    }
+
+    /// <summary>双缓冲 ListView：OwnerDraw 整行自绘时避免鼠标扫过闪烁（WinForms 文档对这种用法的建议）。</summary>
+    private sealed class BufferedListView : ListView
+    {
+        public BufferedListView()
+        {
+            DoubleBuffered = true;
         }
     }
 
