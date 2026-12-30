@@ -80,30 +80,31 @@ public sealed class SnifferDialog : Form
 
         _hint = new Label
         {
-            Text = "点“开始嗅探”，然后到浏览器里刷新打不开的页面；工具会盯住系统 DNS 缓存，把新解析出来、且还没被白名单覆盖的域名列在这里。\n" +
-                   "提示：通配 / 域名规则依赖 WARP 接管 DNS 解析——浏览器若开了“安全 DNS（DoH）”会绕过 WARP，规则不生效，嗅探也可能抓不到。",
+            Text = "点“开始嗅探”会先清空系统 DNS 缓存，再到浏览器按 Ctrl+F5 强刷页面。\n" +
+                   "浏览器自身也有 DNS 缓存，普通刷新不一定重新查询；新解析出的域名会以金色“新增”置顶。\n" +
+                   "开“安全 DNS（DoH）”会绕过 WARP，规则不生效且抓不到；“已有缓存”是开始前就在缓存里的。",
             AutoSize = false,
-            Bounds = new Rectangle(16, 10, 708, 54),
+            Bounds = new Rectangle(16, 8, 708, 62),
             ForeColor = UiStyle.Muted,
         };
 
         _toggleBtn = UiStyle.CreateButton("开始嗅探", primary: true);
-        _toggleBtn.SetBounds(16, 70, 104, 30);
+        _toggleBtn.SetBounds(16, 74, 104, 30);
         _toggleBtn.Click += async (_, _) => await ToggleAsync();
 
         _checkNewBtn = UiStyle.CreateButton("勾选新增项", primary: false);
-        _checkNewBtn.SetBounds(128, 70, 108, 30);
+        _checkNewBtn.SetBounds(128, 74, 108, 30);
         _checkNewBtn.Click += (_, _) => CheckAllNew();
 
         _clearBtn = UiStyle.CreateButton("清空列表", primary: false);
-        _clearBtn.SetBounds(244, 70, 92, 30);
+        _clearBtn.SetBounds(244, 74, 92, 30);
         _clearBtn.Click += (_, _) => ClearList();
 
         _status = new Label
         {
             Text = "未开始",
             AutoSize = false,
-            Bounds = new Rectangle(350, 70, 374, 30),
+            Bounds = new Rectangle(350, 74, 374, 30),
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = UiStyle.Muted,
             AutoEllipsis = true,
@@ -111,7 +112,7 @@ public sealed class SnifferDialog : Form
 
         _list = new ListBox
         {
-            Bounds = new Rectangle(16, 108, 708, 340),
+            Bounds = new Rectangle(16, 110, 708, 338),
             IntegralHeight = false,
             BorderStyle = BorderStyle.FixedSingle,
             BackColor = UiStyle.Bg,
@@ -167,6 +168,11 @@ public sealed class SnifferDialog : Form
             StopSniffing();
             return;
         }
+
+        // 先清一次系统 DNS 缓存：否则刚在浏览器里访问过的域名已经躺在缓存里，会被归成“已有缓存”沉到列表底下，
+        // 看着就像“抓不到”；清掉之后浏览器（强刷 / 重启后）发起的查询都会作为“新增”被抓到。
+        // 清缓存失败不阻塞嗅探流程。
+        try { DnsCache.Flush(); } catch { /* 忽略，继续嗅探 */ }
 
         // 拿基准：开始那一刻缓存里已有的域名不算“新增”（仍会作为“已有缓存”候选列出来）
         _toggleBtn.Enabled = false;
@@ -288,13 +294,15 @@ public sealed class SnifferDialog : Form
         UpdateAddButton();
     }
 
-    /// <summary>“清空列表”：停止嗅探、清掉当前所有候选，并记住这些域名本次会话不再列出。</summary>
+    /// <summary>
+    /// “清空列表”：把当前显示的候选加入本次会话的忽略表（否则 500ms 后又会从 DNS 缓存里读回来），清空勾选；
+    /// 嗅探保持运行，不清系统缓存——之后新解析出的域名照常出现（以前这里会顺手停止嗅探，用户清完列表就再也抓不到东西了）。
+    /// </summary>
     private void ClearList()
     {
         foreach (var domain in _candidates.Keys) _dismissed.Add(domain);
         _candidates.Clear();
         _checkedDomains.Clear();
-        if (_sniffing) StopSniffing();
         _list.Items.Clear();
         UpdateAddButton();
         UpdateStatus();
